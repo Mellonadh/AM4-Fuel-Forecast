@@ -2,7 +2,6 @@ import database
 import os
 import discord
 from discord.ext import commands
-from keep_alive import keep_alive
 from discord import Embed
 
 intents = discord.Intents.default()
@@ -66,84 +65,60 @@ def get_discord_time(time):
 
 
 def create_embed(data, daily:int = 0, date:int=1):
-    embed = Embed(title="Fuel & CO2 price forecast for the next 5 hours", color=discord.Color.blurple())
-
-    if daily:
-        embed = Embed(title=f"Fuel & CO2 price forecast for Day {date}", color=discord.Color.green())
-
+    title = f"Fuel & CO2 price forecast for Day {date}" if daily else "Fuel & CO2 price forecast for the next 24 hours"
+    color = discord.Color.green() if daily else discord.Color.blurple()
+    embed = Embed(title=title, color=color)
     embed.set_author(name="Regius Fuel Bot")
     embed.set_footer(text="By Ben Airways")
 
+    lines = []
     for entry in data:
         time = entry[0]
         fuel_price = entry[1]
         co2_price = entry[2]
 
-        discord_time = get_discord_time(time)
-        embed.add_field(name=f"🕑 {discord_time}", value=f"⛽️: {fuel_price.ljust(8)}", inline=True)
-        embed.add_field(name=f"♻️:{co2_price}",value="", inline=True)
+        co2_icon = "🍃" if co2_price <= 130 else "🍂"
+        fuel_icon = "🟢" if fuel_price <= 700 else "🔴"
+        local_time = get_discord_time(time)
 
+        lines.append(f"🕐 {local_time}  {co2_icon} {co2_price}$  {fuel_icon}⛽ {fuel_price:,}$")
+
+    embed.description = "\n".join(lines)
     return embed
 
 
 @bot.event
 async def on_ready():
+        await bot.tree.sync()
         print("Bot is connected and ready.")
 
 
-@bot.command()
-async def fuel(ctx, message: str = ""):
-        if message.upper() == "DAILY" and (ctx.channel.id == 831789159587774504 or ctx.channel.id == 1110787679156719617 or ctx.channel.id == 1065077254335504385):
-                data, date = database.getDailyPrice()
+@bot.tree.command(name="fuel", description="Get the fuel & CO2 price forecast for the next 24 hours")
+async def fuel(interaction: discord.Interaction):
+        data = database.getPrice()
+        embed = create_embed(data)
+        await interaction.response.send_message(embed=embed)
 
-                # Create a new embed message
-                # Create the embed message using the data
-                embed = create_embed(data,1,date)
-                message = await ctx.send(embed=embed)
-                
-                # Clear all the pins
-                pins = await bot.get_channel(ctx.channel.id).pins()
-                for message in pins:
-                        await message.unpin()
-                
-                # Create a new Pin
-                await message.pin()
 
-        elif ctx.channel.id == 831789159587774504 or ctx.channel.id == 1110787679156719617 or ctx.channel.id == 1065077254335504385:
-                data = database.getPrice()
-                # Create a new embed message
-                embed = create_embed(data)
-                await ctx.send(embed=embed)
+@bot.tree.command(name="bestfuel", description="Get all cheap fuel & CO2 prices for today")
+async def bestfuel(interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        data, date = database.getDailyPrice()
+        embed = create_embed(data, 1, date)
+        msg = await interaction.channel.send(embed=embed)
+
+        pins = await interaction.channel.pins()
+        for pin in pins:
+                await pin.unpin()
+        await msg.pin()
+        await interaction.followup.send("Daily forecast posted and pinned.", ephemeral=True)
+
 
 @bot.event
 async def on_message(message):
     if message.author == bot.user:
         return
-    if message.channel.id == 1112339095566434334 and message.content.startswith('$Fuel&CO2!'):
-        content = message.content.split(" ")
-        fuel = content[1]
-        co2 = content[2]
-        dbData, table_name = database.getCurrentPrice()
-        dbTime = dbData[0]
-        dbFuel = dbData[1]
-        dbCO2 = dbData[2]
-        if int(fuel) != int(dbFuel) and int(co2) != int(dbCO2):
-           text = database.updateBoth(table_name, dbTime, fuel, co2)
-           channel = bot.get_channel(1112731546579902614)
-           await channel.send(text)
-
-        elif int(fuel) != int(dbFuel):
-            text = database.updateFuel(table_name,dbTime,fuel)
-            channel = bot.get_channel(1112731546579902614)
-            await channel.send(text)
-        elif int(co2) != int(dbCO2):
-            text = database.updateCO2(table_name,dbTime,co2)
-            channel = bot.get_channel(1112731546579902614)
-            await channel.send(text)
     await bot.process_commands(message)
-                        
-# Keep the main thread alive with a Flask web server
-keep_alive()
 
-# Run the Bot
+
 bot.run(os.environ['DISCORDKEY'])
